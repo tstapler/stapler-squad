@@ -11,7 +11,7 @@ export interface SlashCommandSuggestionState {
   isActive: boolean;
   /** Typed portion of the command name, without the leading /. */
   query: string;
-  /** Filtered commands matching query as a prefix. */
+  /** Commands matching query as a prefix of the name, or of a plugin entry's bare name. */
   suggestions: SlashCommandInfo[];
   /** Index of the first character of the active /-word in the full value string. */
   wordStart: number;
@@ -22,6 +22,24 @@ export interface SlashCommandSuggestionState {
    * Returns { newValue, newCursorPos } ready to set on the input.
    */
   complete: (value: string, cmd: SlashCommandInfo) => { newValue: string; newCursorPos: number };
+}
+
+/**
+ * Prefix matches on the full name first, then plugin entries whose name after
+ * "plugin:" matches, so a bare skill name finds "plugin:skill".
+ */
+function matchCommands(commands: SlashCommandInfo[], query: string): SlashCommandInfo[] {
+  const full: SlashCommandInfo[] = [];
+  const bare: SlashCommandInfo[] = [];
+  for (const c of commands) {
+    const name = c.name.toLowerCase();
+    if (name.startsWith(query)) {
+      full.push(c);
+    } else if (c.source === "plugin" && name.slice(name.indexOf(":") + 1).startsWith(query)) {
+      bare.push(c);
+    }
+  }
+  return [...full, ...bare];
 }
 
 /**
@@ -48,9 +66,7 @@ export function useSlashCommandSuggestions(
     const wordStart = cursorPos - match[0].length;
     const wordEnd = cursorPos;
 
-    const suggestions = query
-      ? commands.filter((c) => c.name.toLowerCase().startsWith(query))
-      : commands;
+    const suggestions = query ? matchCommands(commands, query) : commands;
 
     function complete(v: string, cmd: SlashCommandInfo) {
       const insertion = `/${cmd.name} `;

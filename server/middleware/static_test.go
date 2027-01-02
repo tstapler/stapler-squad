@@ -75,3 +75,16 @@ func TestStaticFileServer_should_NotCacheIndexHTMLFile(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "no-cache, no-store, must-revalidate", w.Header().Get("Cache-Control"))
 }
+
+func TestStatic_should_SendNoCache_When_ServingWorkerScripts(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"push-sw.js", "push-sw-logic.js"} {
+		fsys := newStaticTestFS()
+		fsys[name] = &fstest.MapFile{Data: []byte("// worker")}
+		w := httptest.NewRecorder()
+		StaticFileServer(fsys, "index.html").ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+name, nil))
+		require.Equal(t, http.StatusOK, w.Code, name)
+		assert.Equal(t, "// worker", w.Body.String(), name)
+		assert.Equal(t, "no-cache", w.Header().Get("Cache-Control"), name)
+	}
+}

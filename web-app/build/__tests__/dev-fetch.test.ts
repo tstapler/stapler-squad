@@ -10,6 +10,7 @@ interface DevFetch {
   clientLogs: { status: number; echoed: string | undefined };
   clientLogsNoApi: number;
   shell: string;
+  realShellStatus: number;
   envDefault: { port: number; hmr: boolean };
   envHmrOff: { port: number; hmr: boolean };
   envBad: string;
@@ -58,6 +59,12 @@ describe("dev server (under Bun)", () => {
     expect(out.shell).toContain('src="../../src/theme-boot.ts"');
     expect(out.shell).toContain('src="../../src/main.tsx"');
     expect(out.shell).toContain("EventSource");
+    expect(out.shell).toContain("/manifest.json");
+    expect(out.shell).toContain("/icons/apple-touch-icon.png");
+  });
+
+  it("bundles the real index.html head, so the page answers 200", () => {
+    expect(out.realShellStatus).toBe(200);
   });
 
   it("parses PORT and WEB_DEV_HMR", () => {

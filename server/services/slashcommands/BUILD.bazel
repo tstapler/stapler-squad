@@ -3,7 +3,12 @@ load("//tools/bzl:go_test.bzl", "go_test")
 
 go_library(
     name = "slashcommands",
-    srcs = ["slash_command_service.go"],
+    srcs = [
+        "files.go",
+        "plugins.go",
+        "skills.go",
+        "slash_command_service.go",
+    ],
     importpath = "github.com/tstapler/stapler-squad/server/services/slashcommands",
     visibility = ["//visibility:public"],
     deps = [
@@ -11,6 +16,7 @@ go_library(
         "//proto/session/v1:sessionv1_go",
         "//server/services/fsops",
         "@com_connectrpc_connect//:connect",
+        "@in_gopkg_yaml_v3//:yaml_v3",
     ],
 )
 
@@ -23,6 +29,7 @@ alias(
 go_test(
     name = "slashcommands_test",
     srcs = [
+        "skills_test.go",
         "slash_command_service_test.go",
         "testmain_test.go",
     ],

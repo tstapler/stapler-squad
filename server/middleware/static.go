@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// workerScripts are revalidated on every fetch so a deployed service worker never
+// runs an older script against newer push payloads.
+var workerScripts = map[string]bool{"/push-sw.js": true, "/push-sw-logic.js": true}
+
 // StaticFileServer creates an HTTP handler that serves static files from an embedded filesystem.
 // It implements SPA (Single Page Application) routing by serving index.html for non-file routes.
 func StaticFileServer(fileSystem fs.FS, indexFile string) http.Handler {
@@ -89,6 +93,8 @@ func StaticFileServer(fileSystem fs.FS, indexFile string) http.Handler {
 		} else if strings.HasSuffix(cleanPath, ".html") {
 			// HTML files should not be cached (for SPA routing)
 			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		} else if workerScripts[cleanPath] {
+			w.Header().Set("Cache-Control", "no-cache")
 		}
 
 		// Serve the file

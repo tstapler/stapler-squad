@@ -75,3 +75,13 @@ func TestListSlashCommands_LegitimateTargetDirectory_ListsProjectCommands(t *tes
 	}
 	assert.True(t, found, "a legitimate target_directory's project command should be listed")
 }
+
+func TestListSlashCommands_should_IncludeBuiltins_When_NoCommandFiles(t *testing.T) {
+	svctest.WithFakeHome(t)
+
+	resp, err := NewSlashCommandService().ListSlashCommands(context.Background(),
+		connect.NewRequest(&sessionv1.ListSlashCommandsRequest{}))
+
+	require.NoError(t, err)
+	assert.Len(t, resp.Msg.GetCommands(), len(builtinClaudeCommands))
+}
