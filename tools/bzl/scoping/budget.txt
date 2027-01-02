@@ -180,7 +180,7 @@ server/services/windowfocus files=2 loc=241 imports=4
 server/services/diagnosesvc files=1 loc=378 imports=13
 server/services/errorregistry files=1 loc=136 imports=3
 server/services/projectrpc files=1 loc=140 imports=3
-server/services/slashcommands files=1 loc=178 imports=3
+server/services/slashcommands files=5 loc=611 imports=4
 server/services/capturetap files=1 loc=183 imports=4
 server/services/tccrpc files=1 loc=107 imports=5
 server/services/tmuxadmin files=1 loc=74 imports=3

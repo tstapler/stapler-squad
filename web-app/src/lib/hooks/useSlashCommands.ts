@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { createClient } from "@connectrpc/connect";
 import { SessionService } from "@/gen/session/v1/session_pb";
 import type { SlashCommandInfo } from "@/gen/session/v1/session_pb";
 import { getConnectTransport } from "@/lib/api/transport";
+import { useDebounce } from "./useDebounce";
 
 export type { SlashCommandInfo };
 
@@ -11,30 +12,69 @@ interface UseSlashCommandsResult {
   isLoading: boolean;
 }
 
+const NO_COMMANDS: SlashCommandInfo[] = [];
+
+/** Quiet time before a typed directory is scanned. */
+export const SLASH_COMMANDS_DEBOUNCE_MS = 300;
+/** How long a directory's listing is reused, so new skills still show up. */
+export const SLASH_COMMANDS_TTL_MS = 30_000;
+const MAX_CACHED_DIRECTORIES = 10;
+
+interface Listing {
+  directory: string;
+  commands: SlashCommandInfo[];
+  fetchedAt: number;
+}
+
+const cache = new Map<string, Listing>();
+
+function freshListing(directory: string): Listing | undefined {
+  const listing = cache.get(directory);
+  return listing && Date.now() - listing.fetchedAt < SLASH_COMMANDS_TTL_MS ? listing : undefined;
+}
+
+function remember(listing: Listing) {
+  cache.delete(listing.directory);
+  cache.set(listing.directory, listing);
+  if (cache.size > MAX_CACHED_DIRECTORIES) {
+    cache.delete(cache.keys().next().value as string);
+  }
+}
+
+/** Test seam: forgets cached listings. */
+export function clearSlashCommandsCache() {
+  cache.clear();
+}
+
 /**
- * Fetches available slash commands for a given target directory.
- * Merges project (.claude/commands/), user (~/.claude/commands/), and built-in commands.
- * Re-fetches whenever targetDirectory changes.
+ * Fetches available slash commands for a given target directory: skills, commands,
+ * plugin entries and built-ins. Directory changes are debounced, listings are cached
+ * briefly, and a reply for a directory that is no longer current is dropped.
  */
 export function useSlashCommands(targetDirectory: string): UseSlashCommandsResult {
-  const [commands, setCommands] = useState<SlashCommandInfo[]>([]);
+  const directory = useDebounce(targetDirectory, SLASH_COMMANDS_DEBOUNCE_MS);
+  const [listing, setListing] = useState<Listing | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    abortRef.current?.abort();
-    const abort = new AbortController();
-    abortRef.current = abort;
+    const cached = freshListing(directory);
+    if (cached) {
+      setListing(cached);
+      setIsLoading(false);
+      return;
+    }
 
+    const abort = new AbortController();
     setIsLoading(true);
 
     const client = createClient(SessionService, getConnectTransport());
     client
-      .listSlashCommands({ targetDirectory }, { signal: abort.signal })
+      .listSlashCommands({ targetDirectory: directory }, { signal: abort.signal })
       .then((resp) => {
-        if (!abort.signal.aborted) {
-          setCommands(resp.commands);
-        }
+        if (abort.signal.aborted) return;
+        const next = { directory, commands: resp.commands, fetchedAt: Date.now() };
+        remember(next);
+        setListing(next);
       })
       .catch(() => {
         /* ignore abort errors */
@@ -48,7 +88,8 @@ export function useSlashCommands(targetDirectory: string): UseSlashCommandsResul
     return () => {
       abort.abort();
     };
-  }, [targetDirectory]);
+  }, [directory]);
 
-  return { commands, isLoading };
+  // Another directory's project commands must not be offered.
+  return { commands: listing?.directory === directory ? listing.commands : NO_COMMANDS, isLoading };
 }
